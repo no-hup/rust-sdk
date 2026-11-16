@@ -4390,15 +4390,14 @@ impl OAuthState {
     /// get access token
     pub async fn get_access_token(&self) -> Result<String, AuthError> {
         match self {
-            OAuthState::Unauthorized(manager) => manager.get_access_token().await,
+            OAuthState::Unauthorized(manager) | OAuthState::Authorized(manager) => {
+                manager.get_access_token().await
+            }
             OAuthState::Session(_) => {
                 Err(AuthError::InternalError("Not in manager state".to_string()))
             }
-            OAuthState::Authorized(_) => {
-                Err(AuthError::InternalError("Already authorized".to_string()))
-            }
-            OAuthState::AuthorizedHttpClient(_) => {
-                Err(AuthError::InternalError("Already authorized".to_string()))
+            OAuthState::AuthorizedHttpClient(client) => {
+                client.auth_manager.get_access_token().await
             }
         }
     }
@@ -6249,6 +6248,28 @@ mod tests {
             .query_pairs()
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn oauth_state_returns_access_token_after_set_credentials() {
+        let client = RecordingOAuthHttpClient::with_responses(preregistered_discovery_responses());
+        let mut state = super::OAuthState::new_with_oauth_http_client(
+            "https://mcp.example.com/mcp",
+            Arc::new(client),
+        )
+        .await
+        .unwrap();
+
+        state
+            .set_credentials(
+                "cached-client",
+                make_token_response("cached-token", Some(3600)),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(state, super::OAuthState::Authorized(_)));
+        assert_eq!(state.get_access_token().await.unwrap(), "cached-token");
     }
 
     #[tokio::test]
